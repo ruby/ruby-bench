@@ -79,15 +79,22 @@ def generate_test_sequence(size)
   sequence.upcase
 end
 
+FREQS = [1, 2]
+NUCLEOS = %w(GGT GGTA GGTATT GGTATTTTAATT GGTATTTTAATTTATAGT)
 TEST_SEQUENCE = generate_test_sequence(100_000)
 
-run_benchmark(5) do
-  freqs = [1, 2]
-  nucleos = %w(GGT GGTA GGTATT GGTATTTTAATT GGTATTTTAATTTATAGT)
+# Warm up the hot methods in the parent process before run_benchmark forks workers,
+# otherwise each short-lived child calls frequency once in the interpreter.
+warmup_sequence = generate_test_sequence(100)
+50.times do
+  FREQS.each { |i| sort_by_freq(warmup_sequence, i) }
+  NUCLEOS.each { |s| find_seq(warmup_sequence, s) }
+end
 
+run_benchmark(5) do
   # Parallel processing with Process.fork
-  workers = freqs.map { |i| Worker.new { sort_by_freq(TEST_SEQUENCE, i) } }
-  workers += nucleos.map { |s| Worker.new { find_seq(TEST_SEQUENCE, s) } }
+  workers = FREQS.map { |i| Worker.new { sort_by_freq(TEST_SEQUENCE, i) } }
+  workers += NUCLEOS.map { |s| Worker.new { find_seq(TEST_SEQUENCE, s) } }
 
   # Collect results
   results = workers.map(&:result)
