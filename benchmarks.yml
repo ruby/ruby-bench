@@ -179,6 +179,10 @@ cfunc_itself:
   desc: cfunc_itself just calls the 'itself' method many, many times.
   category: micro
   single_file: true
+deep_freeze:
+  desc: deep_freeze recursively freezes a tree of Structs, Arrays, Hashes, Sets, leaves, and objects using case/when class dispatch.
+  category: micro
+  single_file: true
 fib:
   desc: Fib is a simple exponential-time recursive Fibonacci number generator.
   category: micro
