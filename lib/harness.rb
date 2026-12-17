@@ -64,145 +64,40 @@ def use_gemfile(extra_setup_cmd: nil)
   Bundler.setup
 end
 
-# This returns its best estimate of the Resident Set Size in bytes.
-# That's roughly the amount of memory the process takes, including shareable resources.
-# RSS reference: https://stackoverflow.com/questions/7880784/what-is-rss-and-vsz-in-linux-memory-management
+def read_proc_kb(path, pattern)
+  return nil unless File.exist?(path)
+  kb = File.read(path)[pattern, 1]
+  1024 * Integer(kb, 10) if kb
+rescue SystemCallError
+  nil
+end
+
+# Returns the current Resident Set Size in bytes, or nil if unavailable.
 def get_rss
-  mem_rollup_file = "/proc/#{Process.pid}/smaps_rollup"
-  if File.exist?(mem_rollup_file)
-    # First, grab a line like "62796 kB". Checking the Linux kernel source, Rss will always be in kB.
-    rss_desc = File.read(mem_rollup_file).lines.detect { |line| line.start_with?("Rss") }.split(":", 2)[1][/(\d+)/, 1]
-    1024 * Integer(rss_desc)
-  elsif defined?(WindowsMemoryCounters)
-    WindowsMemoryCounters.read&.fetch(:working_set) || 0
+  case RbConfig::CONFIG["host_os"]
+  when /linux/
+    read_proc_kb("/proc/self/smaps_rollup", /^Rss:\s*(\d+)\s*kB/) ||
+      read_proc_kb("/proc/self/status", /^VmRSS:\s*(\d+)\s*kB/)
+  when /mswin|mingw|windows/i
+    nil
   else
-    # Collect our own peak mem usage as soon as reasonable after finishing the last iteration.
-    # This method is only accurate to kilobytes, but is nicely portable and doesn't require
-    # any extra gems/dependencies.
-    if is_macos && (rss = macos_resident_size)
-      return rss
-    end
     # Prefer /bin/ps on macOS: a procps ps earlier in PATH (e.g. from Nix) reports
     # "ps: rss: requires entitlement" instead of the RSS.
-    ps_commands = is_macos ? ["/bin/ps", "ps"] : ["ps"]
+    ps_commands = RbConfig::CONFIG["host_os"].match?(/darwin/) ? ["/bin/ps", "ps"] : ["ps"]
     ps_commands.each do |ps|
-      begin
-        mem = IO.popen([ps, "-o", "rss=", "-p", Process.pid.to_s], err: File::NULL, &:read)
-        return 1024 * Integer(mem)
-      rescue ArgumentError, Errno::ENOENT
-        next
-      end
+      mem = IO.popen([ps, "-o", "rss=", "-p", Process.pid.to_s], err: File::NULL, &:read)
+      return 1024 * Integer(mem, 10) if $?.success?
+    rescue ArgumentError, SystemCallError
+      next
     end
-    # Every ps failed. Fall back to peak RSS via getrusage. Note that this is the
-    # peak over the life of the process, not the current RSS.
-    get_maxrss || 0
+    nil
   end
 end
 
-def is_macos
-  RUBY_PLATFORM.match?(/darwin/)
-end
-
-def load_fiddle
-  unless $LOAD_PATH.resolve_feature_path("fiddle")
-    # In Ruby 3.5+, fiddle is no longer a default gem. Load the bundled-gem fiddle instead.
-    if defined?(Bundler) # benchmarks with Gemfile
-      bundler_ui_level, Bundler.ui.level = Bundler.ui.level, :error if defined?(Bundler) # suppress warnings from force_activate
-      begin
-        Gem::BUNDLED_GEMS.force_activate("fiddle")
-      rescue Bundler::BundlerError # git sources may fail re-evaluation of Gemfile
-      end
-      Bundler.ui.level = bundler_ui_level if bundler_ui_level
-    else # benchmarks without Gemfile
-      gem "fiddle", ">= 1.1.8"
-    end
-  end
-  # Suppress a warning for Ruby 3.4+ on benchmarks with Gemfile
-  verbose, $VERBOSE = $VERBOSE, nil
-  begin
-    require 'fiddle'
-  ensure
-    $VERBOSE = verbose
-  end
-end
-
-# struct rusage_info_v0 is a 16 byte uuid followed by uint64 fields, of which
-# ri_resident_size is the 7th.
-RUSAGE_INFO_V0 = 0
-RI_RESIDENT_SIZE_OFFSET = 16 + 6 * 8
-
-# On macOS, `get_rss` reads the RSS through Fiddle via `load_fiddle`. We load it when the harness
-# loads, rather than on the first RSS sample after a benchmark iteration. That's also before the
-# benchmark calls `use_gemfile`, so `load_fiddle` can activate the fiddle gem directly. After
-# `Bundler.setup`, it has to force-activate the gem through Bundler, which loads Bundler code that
-# can invalidate JIT-compiled code and adversely impact benchmark runs.
-#
-# Stored on a module, not on main: the Ractor harness freezes main.
-module ProcPidRusage
-  if is_macos
-    begin
-      load_fiddle
-      @fn = Fiddle::Function.new(
-        Fiddle.dlopen(nil)['proc_pid_rusage'],
-        [Fiddle::TYPE_INT, Fiddle::TYPE_INT, Fiddle::TYPE_VOIDP],
-        Fiddle::TYPE_INT,
-      )
-    rescue LoadError, Fiddle::DLError, NameError
-    end
-  end
-
-  def self.fn = @fn
-end
-
-# The current RSS in bytes on macOS, read from libproc. Unlike ps this does not
-# fork, so the Ractor harness can sample it every few milliseconds. Returns nil
-# when libproc is unavailable or the call fails.
-def macos_resident_size
-  fn = ProcPidRusage.fn
-  return nil unless fn
-
-  buffer = "\0".b * 1024 # more than enough, the actual struct is 96 bytes
-  return nil unless fn.call(Process.pid, RUSAGE_INFO_V0, buffer).zero?
-
-  buffer[RI_RESIDENT_SIZE_OFFSET, 8].unpack1('Q')
-end
-
-# Loaded after load_fiddle is defined, since it calls it right away.
-require_relative "harness/windows_memory_counters" if RUBY_PLATFORM.match?(/mswin|mingw/)
-
+# Returns the peak Resident Set Size in bytes on Linux, or nil if unavailable.
 def get_maxrss
-  return WindowsMemoryCounters.read&.fetch(:peak_working_set) if defined?(WindowsMemoryCounters)
-
-  load_fiddle
-
-  require 'rbconfig/sizeof'
-
-  unless Fiddle::SIZEOF_LONG == 8 and RbConfig::CONFIG["host_os"] =~ /linux|darwin/
-    # The code below assumes 64-bit alignment and Linux or macOS
-    return 0
-  end
-
-  libc = Fiddle.dlopen(nil)
-  getrusage = Fiddle::Function.new(libc['getrusage'], [Fiddle::TYPE_INT, Fiddle::TYPE_VOIDP], Fiddle::TYPE_INT)
-
-  buffer = "\0".b * 1024 # more than enough, the actual struct is about 144 bytes
-  sizeof_timeval = RbConfig::SIZEOF['time_t'] + Fiddle::SIZEOF_LONG
-  offset = sizeof_timeval * 2
-  rusage_self = 0
-  result = getrusage.call(rusage_self, buffer)
-  raise unless result.zero?
-  maxrss_kb = buffer[offset, Fiddle::SIZEOF_LONG].unpack1('q')
-
-  # On macos, this value is already in bytes
-  # (and the manpage is wrong)
-  if is_macos
-    maxrss_kb
-  else
-    1024 * maxrss_kb
-  end
-rescue LoadError
-  warn "Failed to get max RSS: #{$!.message}"
-  nil
+  return nil unless RbConfig::CONFIG["host_os"].match?(/linux/)
+  read_proc_kb("/proc/self/status", /^VmHWM:\s*(\d+)\s*kB/)
 end
 
 # Do expand_path at require-time, not when returning results, before the benchmark is likely to chdir
@@ -226,14 +121,9 @@ def return_results(warmup_iterations, bench_iterations, **extra)
   GC.start(full_mark: true, immediate_sweep: true)
 
   rss = get_rss
-  ruby_bench_results["rss"] = rss
-  if maxrss = get_maxrss
-    ruby_bench_results["maxrss"] = maxrss
-  end
-  if defined?(WindowsMemoryCounters) && (counters = WindowsMemoryCounters.read)
-    ruby_bench_results["commit_charge"] = counters[:commit_charge]
-    ruby_bench_results["peak_commit_charge"] = counters[:peak_commit_charge]
-  end
+  ruby_bench_results["rss"] = rss if rss
+  maxrss = get_maxrss
+  ruby_bench_results["maxrss"] = maxrss if maxrss
 
   # If YJIT or ZJIT is enabled, show some of its stats unless it does by itself.
   if yjit_stats
@@ -284,10 +174,8 @@ def return_results(warmup_iterations, bench_iterations, **extra)
     end
   end
 
-  puts "RSS: %.1fMiB" % (rss / 1024.0 / 1024.0)
-  if maxrss
-    puts "MAXRSS: %.1fMiB" % (maxrss / 1024.0 / 1024.0)
-  end
+  puts "RSS: %.1fMiB" % (rss / 1024.0 / 1024.0) if rss
+  puts "MAXRSS: %.1fMiB" % (maxrss / 1024.0 / 1024.0) if maxrss
 
   rss_samples = ruby_bench_results["rss_samples"]
   if rss_samples.is_a?(Array) && !rss_samples.empty?

@@ -250,7 +250,7 @@ def run_scenario_benchmark(bench_itrs, gc_config:, &scenario)
   keepalive = Ractor.new { Ractor.receive } if KEEPALIVE
 
   gc_settle
-  base_rss = get_rss
+  base_rss = get_rss || 0
   puts "base RSS: #{format_mib(base_rss)}"
   puts "malloc_trim unavailable, retained RSS includes allocator caching: #{MallocTrim.error}" if MallocTrim.error
   header = "r:   itr:   time" + " %9s %9s" % ["retained", "peak"]
@@ -267,7 +267,7 @@ def run_scenario_benchmark(bench_itrs, gc_config:, &scenario)
     bench_itrs.times do |itr|
       elapsed, finish, peak, gc = run_scenario_iteration(count, &scenario)
       gc_settle
-      retained = get_rss - base_rss
+      retained = (get_rss || 0) - base_rss
       finish&.call
       gc_settle
 
@@ -377,6 +377,30 @@ module MallocTrim
   def self.call
     fn&.call(0)
   end
+
+  def self.load_fiddle
+    unless $LOAD_PATH.resolve_feature_path("fiddle")
+      # In Ruby 3.5+, fiddle is no longer a default gem. Load the bundled-gem fiddle instead.
+      if defined?(Bundler) # benchmarks with Gemfile
+        bundler_ui_level, Bundler.ui.level = Bundler.ui.level, :error if defined?(Bundler) # suppress warnings from force_activate
+        begin
+          Gem::BUNDLED_GEMS.force_activate("fiddle")
+        rescue Bundler::BundlerError # git sources may fail re-evaluation of Gemfile
+        end
+        Bundler.ui.level = bundler_ui_level if bundler_ui_level
+      else # benchmarks without Gemfile
+        gem "fiddle", ">= 1.1.8"
+      end
+    end
+    # Suppress a warning for Ruby 3.4+ on benchmarks with Gemfile
+    verbose, $VERBOSE = $VERBOSE, nil
+    begin
+      require 'fiddle'
+    ensure
+      $VERBOSE = verbose
+    end
+  end
+  private_class_method :load_fiddle
 end
 
 def gc_settle
@@ -400,7 +424,7 @@ PAGE_SIZE = Etc.sysconf(Etc::SC_PAGESIZE) if STATM_AVAILABLE
 # matters because the peak sampler reads it every PEAK_SAMPLE_INTERVAL. Off Linux
 # it does not exist, so fall back to get_rss, which shells out to ps.
 def statm_rss
-  return get_rss unless STATM_AVAILABLE
+  return get_rss || 0 unless STATM_AVAILABLE
 
   PAGE_SIZE * Integer(File.read(STATM_FILE).split(" ")[1])
 end
