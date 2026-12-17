@@ -473,7 +473,7 @@ class ResultsTableBuilder
     return unless @include_rss
 
     other_rsss.each do |other_rss|
-      row << base_rss / other_rss
+      row << (base_rss && other_rss && other_rss > 0 ? base_rss / other_rss : nil)
     end
   end
 
@@ -636,7 +636,7 @@ class ResultsTableBuilder
       samples = data['rss_samples']
       if samples.is_a?(Array) && !samples.empty?
         mean(samples) / BYTES_TO_MIB
-      else
+      elsif data['rss']
         data['rss'] / BYTES_TO_MIB
       end
     end
@@ -658,7 +658,7 @@ class ResultsTableBuilder
     return mean_value unless @rss_has_samples
     if series && !series.empty?
       format_time_with_stddev(series)
-    else
+    elsif mean_value
       "%.1f" % mean_value
     end
   end

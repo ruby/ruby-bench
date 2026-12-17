@@ -48,7 +48,7 @@ class TableFormatter
   end
 
   def apply_format(row)
-    @format.zip(row).map { |fmt, data| fmt % data }
+    @format.zip(row).map { |fmt, data| data.nil? ? FAILURE_PLACEHOLDER : fmt % data }
   end
 
   def calculate_column_widths(rows)

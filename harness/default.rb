@@ -82,7 +82,7 @@ def run_benchmark(_num_itrs_hint, **, &block)
   end until num_itrs >= WARMUP_ITRS + MIN_BENCH_ITRS and total_time >= MIN_BENCH_TIME
 
   warmup, bench = times[0...WARMUP_ITRS], times[WARMUP_ITRS..-1]
-  rss_bench = rss_samples[WARMUP_ITRS..-1] || []
+  rss_bench = (rss_samples[WARMUP_ITRS..-1] || []).compact
   extra = rss_bench.empty? ? {} : { "rss_samples" => rss_bench }
   return_results(warmup, bench, **extra)
 

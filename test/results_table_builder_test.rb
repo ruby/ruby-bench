@@ -1,5 +1,6 @@
 require_relative 'test_helper'
 require_relative '../lib/results_table_builder'
+require_relative '../lib/table_formatter'
 require_relative '../lib/ractor_breakdown'
 require_relative '../lib/row_layout'
 require 'yaml'
@@ -1006,6 +1007,58 @@ describe ResultsTableBuilder do
 
       _table, format = builder.build
       assert_equal ['%s', '%s', '%.1f'], format
+    end
+
+    it 'handles missing RSS values without error' do
+      bench_data = {
+        'ruby' => {
+          'fib' => { 'warmup' => [0.1], 'bench' => [0.1] }
+        },
+        'ruby-yjit' => {
+          'fib' => { 'warmup' => [0.05], 'bench' => [0.05] }
+        }
+      }
+
+      builder_no_rss = ResultsTableBuilder.new(
+        executable_names: ['ruby', 'ruby-yjit'],
+        bench_data: bench_data,
+        include_rss: false
+      )
+      table_no_rss, = builder_no_rss.build
+      assert_equal 2, table_no_rss.size
+
+      builder_rss = ResultsTableBuilder.new(
+        executable_names: ['ruby', 'ruby-yjit'],
+        bench_data: bench_data,
+        include_rss: true
+      )
+      table, format = builder_rss.build
+      assert_nil table[1][2]
+      assert_nil table[1][4]
+      assert_nil table[1][7]
+
+      formatted = TableFormatter.new(table, format, {}).to_s
+      assert_equal 3, formatted.scan('N/A').size
+    end
+
+    it 'handles zero RSS in ratio calculation without ZeroDivisionError' do
+      bench_data = {
+        'ruby' => {
+          'fib' => { 'warmup' => [0.1], 'bench' => [0.1], 'rss' => 10 * MIB }
+        },
+        'ruby-yjit' => {
+          'fib' => { 'warmup' => [0.05], 'bench' => [0.05], 'rss' => 0 }
+        }
+      }
+
+      builder = ResultsTableBuilder.new(
+        executable_names: ['ruby', 'ruby-yjit'],
+        bench_data: bench_data,
+        include_rss: true
+      )
+      table, format = builder.build
+      assert_nil table[1].last
+      assert_includes TableFormatter.new(table, format, {}).to_s, 'N/A'
     end
   end
 

@@ -115,5 +115,17 @@ describe TableFormatter do
       assert_includes result, '123.5' # Should round to 1 decimal
       refute_includes result, '123.456'
     end
+
+    it 'formats nil values as N/A' do
+      table_data = [
+        ['bench', 'RSS (MiB)', 'RSS a/b'],
+        ['fib', nil, nil]
+      ]
+      format = ['%s', '%.1f', '%.3f']
+
+      result = TableFormatter.new(table_data, format, {}).to_s
+
+      assert_equal 2, result.scan('N/A').count
+    end
   end
 end

@@ -251,9 +251,12 @@ def run_scenario_benchmark(bench_itrs, gc_config:, &scenario)
 
   gc_settle
   base_rss = get_rss
-  puts "base RSS: #{format_mib(base_rss)}"
-  puts "malloc_trim unavailable, retained RSS includes allocator caching: #{MallocTrim.error}" if MallocTrim.error
-  header = "r:   itr:   time" + " %9s %9s" % ["retained", "peak"]
+  if base_rss
+    puts "base RSS: #{format_mib(base_rss)}"
+    puts "malloc_trim unavailable, retained RSS includes allocator caching: #{MallocTrim.error}" if MallocTrim.error
+  end
+  header = "r:   itr:   time"
+  header += " %9s %9s" % ["retained", "peak"] if base_rss
   RACTOR_GC_ENABLED ? print_gc_header(header) : puts(header)
 
   times = Hash.new { |h, k| h[k] = [] }
@@ -265,16 +268,20 @@ def run_scenario_benchmark(bench_itrs, gc_config:, &scenario)
     series = Hash.new { |h, k| h[k] = [] }
 
     bench_itrs.times do |itr|
-      elapsed, finish, peak, gc = run_scenario_iteration(count, &scenario)
+      elapsed, finish, peak, gc = run_scenario_iteration(count, measure_rss: !base_rss.nil?, &scenario)
       gc_settle
-      retained = get_rss - base_rss
+      current_rss = get_rss if base_rss
+      retained = current_rss - base_rss if current_rss
       finish&.call
       gc_settle
 
       times[count] << elapsed
-      memory[count][:retained] << retained
-      memory[count][:peak] << peak
-      itr_str = "%-3s %4s %6s %9s %9s" % [count, "##{itr + 1}:", "#{(1000 * elapsed).to_i}ms", format_mib(retained), format_mib(peak)]
+      itr_str = "%-3s %4s %6s" % [count, "##{itr + 1}:", "#{(1000 * elapsed).to_i}ms"]
+      if base_rss
+        memory[count][:retained] << retained if retained
+        memory[count][:peak] << peak if peak
+        itr_str << " %9s %9s" % [format_mib(retained), format_mib(peak)]
+      end
       if gc
         group["gc_worker_samples"] << gc[:workers]
         group["gc_controller_samples"] << gc[:controller]
@@ -295,9 +302,6 @@ def run_scenario_benchmark(bench_itrs, gc_config:, &scenario)
 
   print_gc_legend if RACTOR_GC_ENABLED
 
-  medians = counts.to_h { |count| [count, memory_summary(memory[count])] }
-  print_memory_metrics(medians)
-
   extra = {
     warmup_by_ractors: counts.to_h { |count| [count, []] },
     bench_by_ractors: times,
@@ -305,24 +309,38 @@ def run_scenario_benchmark(bench_itrs, gc_config:, &scenario)
     ractor_mem_settle: GLOBAL_GC_START ? "global" : "default",
     ractor_mem_malloc_trim: MallocTrim.available?,
     ractor_mem_keepalive: KEEPALIVE,
-    ractor_mem_base_rss: base_rss,
-    ractor_mem_medians: medians,
-    ractor_mem_samples: memory,
   }
+  if base_rss
+    medians = counts.each_with_object({}) do |count, h|
+      summary = memory_summary(memory[count])
+      h[count] = summary unless summary.empty?
+    end
+    print_memory_metrics(medians)
+    extra[:ractor_mem_base_rss] = base_rss
+    extra[:ractor_mem_medians] = medians unless medians.empty?
+    extra[:ractor_mem_samples] = memory unless medians.empty?
+  end
   extra.merge!(ractor_gc_results(gc_by_ractors, gc_config)) if RACTOR_GC_ENABLED
   return_results([], times.values.flatten, **extra)
 end
 
-def run_scenario_iteration(count, &scenario)
+def run_scenario_iteration(count, measure_rss: true, &scenario)
   WORKER_GC_SAMPLES.clear
   if RACTOR_GC_ENABLED
     controller_before = GCStats.snapshot
     counters_before = controller_gc_snapshot
   end
-  (finish, elapsed), peak = measure_peak_rss do
+  if measure_rss
+    (finish, elapsed), peak = measure_peak_rss do
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      result = scenario.call(count)
+      [result, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started]
+    end
+  else
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    result = scenario.call(count)
-    [result, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started]
+    finish = scenario.call(count)
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+    peak = nil
   end
   return [elapsed, finish, peak, nil] unless RACTOR_GC_ENABLED
 
@@ -377,6 +395,30 @@ module MallocTrim
   def self.call
     fn&.call(0)
   end
+
+  def self.load_fiddle
+    unless $LOAD_PATH.resolve_feature_path("fiddle")
+      # In Ruby 3.5+, fiddle is no longer a default gem. Load the bundled-gem fiddle instead.
+      if defined?(Bundler) # benchmarks with Gemfile
+        bundler_ui_level, Bundler.ui.level = Bundler.ui.level, :error if defined?(Bundler) # suppress warnings from force_activate
+        begin
+          Gem::BUNDLED_GEMS.force_activate("fiddle")
+        rescue Bundler::BundlerError # git sources may fail re-evaluation of Gemfile
+        end
+        Bundler.ui.level = bundler_ui_level if bundler_ui_level
+      else # benchmarks without Gemfile
+        gem "fiddle", ">= 1.1.8"
+      end
+    end
+    # Suppress a warning for Ruby 3.4+ on benchmarks with Gemfile
+    verbose, $VERBOSE = $VERBOSE, nil
+    begin
+      require 'fiddle'
+    ensure
+      $VERBOSE = verbose
+    end
+  end
+  private_class_method :load_fiddle
 end
 
 def gc_settle
@@ -406,13 +448,15 @@ def statm_rss
 end
 
 def measure_peak_rss
-  stop = false
   peak = statm_rss
+  return [yield, nil] unless peak
+
+  stop = false
   sampler = Thread.new do
     Thread.current.report_on_exception = false
     until stop
       rss = statm_rss
-      peak = rss if rss > peak
+      peak = rss if rss && rss > peak
       sleep PEAK_SAMPLE_INTERVAL
     end
   end
@@ -422,10 +466,14 @@ def measure_peak_rss
     stop = true
     sampler.join
   end
-  [result, [peak, statm_rss].max]
+  final = statm_rss
+  peak = final if final && final > peak
+  [result, peak]
 end
 
 def format_mib(bytes)
+  return "N/A" unless bytes
+
   "%.1fMiB" % (bytes / 2**20.0)
 end
 
@@ -436,6 +484,8 @@ end
 # trials by construction, so spread here is not noise.
 def memory_summary(samples)
   samples.each_with_object({}) do |(metric, values), summary|
+    next if values.empty?
+
     stats = Stats.new(values)
     # Bytes. An even-trial median and every mean come back Float; round them,
     # since a fraction of a byte is not a measurement.
@@ -446,14 +496,17 @@ def memory_summary(samples)
 end
 
 def print_memory_metrics(medians)
+  return if medians.empty?
+
   medians.each do |count, m|
-    puts format("BENCH_METRIC retained_mib_r%d=%.1f", count, m[:retained] / 2**20.0)
-    puts format("BENCH_METRIC peak_mib_r%d=%.1f", count, m[:peak] / 2**20.0)
+    puts format("BENCH_METRIC retained_mib_r%d=%.1f", count, m[:retained] / 2**20.0) if m[:retained]
+    puts format("BENCH_METRIC peak_mib_r%d=%.1f", count, m[:peak] / 2**20.0) if m[:peak]
   end
-  worst_count, worst = medians.max_by { |_count, m| m[:retained] }
-  puts format("BENCH_METRIC retained_mib=%.1f", worst[:retained] / 2**20.0)
-  puts format("BENCH_METRIC peak_mib=%.1f", medians.values.map { |m| m[:peak] }.max / 2**20.0)
-  puts format("BENCH_METRIC worst_ractor_count=%d", worst_count)
+  worst_count, worst = medians.select { |_count, m| m[:retained] }.max_by { |_count, m| m[:retained] }
+  puts format("BENCH_METRIC retained_mib=%.1f", worst[:retained] / 2**20.0) if worst
+  peaks = medians.values.filter_map { |m| m[:peak] }
+  puts format("BENCH_METRIC peak_mib=%.1f", peaks.max / 2**20.0) if peaks.any?
+  puts format("BENCH_METRIC worst_ractor_count=%d", worst_count) if worst_count
 end
 
 # NOTE: we use `ractor_deep_dup` instead of `Ractor.make_shareable(copy: true)` for the case of

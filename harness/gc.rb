@@ -86,7 +86,7 @@ def run_benchmark(_num_itrs_hint, **, &block)
   bench_range = WARMUP_ITRS..-1
 
   extra = {}
-  rss_bench = rss_samples[bench_range] || []
+  rss_bench = (rss_samples[bench_range] || []).compact
   extra["rss_samples"] = rss_bench unless rss_bench.empty?
   extra["gc_marking_time_warmup"] = marking_times[warmup_range]
   extra["gc_marking_time_bench"] = marking_times[bench_range]
