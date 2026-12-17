@@ -186,7 +186,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ruby: [ruby, head]
+        include:
+          - ruby: ruby
+            # fluentd: x64-mingw-ucrt gem depends on fiddle (unlocked in Gemfile.lock), so Bundler
+            #   installs a newer fiddle than Ruby's bundled version already activated by WindowsMemoryCounters
+            extra_args: "--excludes=fluentd"
+          - ruby: head
+            # fluentd: same fiddle version conflict whenever rubygems has a newer fiddle than ruby-head
+            # erubi-rails, lobsters, railsbench, shipit: nokogiri builds from source on ruby-head and
+            #   intermittently fails downloading libiconv from ftpmirror.gnu.org mirrors with invalid TLS certs
+            extra_args: "--excludes=erubi-rails,fluentd,lobsters,railsbench,shipit"
     if: ${{ github.event_name != 'schedule' || github.repository == 'ruby/ruby-bench' }}
     steps:
       - uses: actions/checkout@v3
@@ -196,7 +205,7 @@ jobs:
           ruby-version: ${{ matrix.ruby }}
 
       - name: Test run_benchmarks.rb
-        run: ruby run_benchmarks.rb
+        run: ruby run_benchmarks.rb ${{ matrix.extra_args }}
         env:
           WARMUP_ITRS: '1'
           MIN_BENCH_ITRS: '1'
