@@ -100,9 +100,9 @@ end
 
 TREE = build_tree
 
-run_benchmark(100) do
+run_benchmark(10) do
   i = 0
-  while i < 300
+  while i < 3000
     deep_freeze(TREE)
     i += 1
   end
