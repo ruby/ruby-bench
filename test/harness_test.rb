@@ -144,4 +144,34 @@ describe 'Harness RSS measurement' do
     assert_equal 4096 * 1024, result['rss']
     assert_nil result['maxrss']
   end
+
+  it 'skips scenario RSS output and omits memory fields when RSS is unavailable' do
+    skip 'target Ruby has no Ractor' unless defined?(Ractor)
+    script = <<~RUBY
+      require #{File.join(repo_root, 'harness/ractor').inspect}
+      RbConfig::CONFIG['host_os'] = 'mingw32'
+      run_benchmark(1, scenario: true) { |_count| nil }
+    RUBY
+
+    stdout, stderr, status, data = run_harness_script(
+      script,
+      env: { 'RUBY_BENCH_RACTORS' => '1', 'RACTOR_MEM_SETTLE_SLEEP' => '0' }
+    )
+
+    assert status.success?, "#{stdout}\n#{stderr}"
+    assert_equal 'scenario', data['ractor_mode']
+    assert_equal 1, data.dig('bench_by_ractors', '1').size
+    refute data.key?('ractor_mem_base_rss')
+    refute data.key?('ractor_mem_medians')
+    refute data.key?('ractor_mem_samples')
+    refute data.key?('rss')
+    refute data.key?('maxrss')
+    refute_includes stdout, 'base RSS:'
+    refute_includes stdout, 'retained'
+    refute_includes stdout, 'peak'
+    refute_includes stdout, 'BENCH_METRIC'
+    refute_includes stdout, '0.0MiB'
+    assert_match(/^r:\s+itr:\s+time$/, stdout)
+    assert_match(/^1\s+#1:\s+\d+ms$/, stdout)
+  end
 end
