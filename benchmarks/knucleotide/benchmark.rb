@@ -85,7 +85,7 @@ TEST_SEQUENCE = generate_test_sequence(100_000)
 
 # Warm up the hot methods in the parent process before run_benchmark forks workers,
 # otherwise each short-lived child calls frequency once in the interpreter.
-warmup_sequence = generate_test_sequence(100)
+warmup_sequence = generate_test_sequence(5000)
 50.times do
   FREQS.each { |i| sort_by_freq(warmup_sequence, i) }
   NUCLEOS.each { |s| find_seq(warmup_sequence, s) }
