@@ -11,7 +11,7 @@ module Kernel32
     def load_fiddle
       require 'fiddle'
     rescue LoadError
-      # fiddle is a bundled gem since Ruby 3.5, which Bundler hides unless the Gemfile lists it.
+      # fiddle is a bundled gem since Ruby 4.0, which Bundler hides unless the Gemfile lists it.
       raise unless defined?(Bundler) && defined?(Gem::BUNDLED_GEMS.force_activate)
       Gem::BUNDLED_GEMS.force_activate("fiddle")
       require 'fiddle'
