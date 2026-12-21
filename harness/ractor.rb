@@ -398,7 +398,7 @@ module MallocTrim
 
   def self.load_fiddle
     unless $LOAD_PATH.resolve_feature_path("fiddle")
-      # In Ruby 3.5+, fiddle is no longer a default gem. Load the bundled-gem fiddle instead.
+      # In Ruby 4.0+, fiddle is no longer a default gem. Load the bundled-gem fiddle instead.
       if defined?(Bundler) # benchmarks with Gemfile
         bundler_ui_level, Bundler.ui.level = Bundler.ui.level, :error if defined?(Bundler) # suppress warnings from force_activate
         begin

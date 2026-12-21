@@ -108,6 +108,7 @@ YB_OUTPUT_FILE = File.expand_path yb_env_var
 def return_results(warmup_iterations, bench_iterations, **extra)
   ruby_bench_results = {
     "RUBY_DESCRIPTION" => RUBY_DESCRIPTION,
+    "pid" => Process.pid, # see BenchmarkSuite#process_benchmark_result
     "warmup" => warmup_iterations,
     "bench" => bench_iterations,
     **extra,

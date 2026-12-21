@@ -864,17 +864,17 @@ describe BenchmarkSuite do
       before do
         File.write('benchmarks/pin_cpu.rb', <<~RUBY)
           require 'json'
-          File.write(ENV['RESULT_JSON_PATH'], JSON.generate('warmup' => [], 'bench' => [0.001]))
+          File.write(ENV['RESULT_JSON_PATH'], JSON.generate('pid' => Process.pid, 'warmup' => [], 'bench' => [0.001]))
         RUBY
       end
 
-      # Returns the CPUs WindowsPinning was asked to pin the benchmark to, without pinning anything.
+      # Returns the CPUs Windows::Pinning was asked to pin the benchmark to, without pinning anything.
       def cpus_pinned_by_runner(ruby_description: 'ruby 3.2.0', **options)
         suite = BenchmarkSuite.new(categories: [], name_filters: ['pin_cpu'], out_path: @out_path, harness: 'default', **options)
         cpus = []
         result = nil
-        pinned_system = ->(cpu, env, *command, **opts) { cpus << cpu; Kernel.system(env, *command, **opts) }
-        WindowsPinning.stub(:system, pinned_system) do
+        pinned_system = ->(cpu, env, *command, **opts) { cpus << cpu if cpu; Kernel.system(env, *command, **opts) }
+        Windows::Pinning.stub(:system, pinned_system) do
           suite.stub(:windows?, true) do
             suite.stub(:linux?, false) do
               capture_io do
@@ -897,6 +897,53 @@ describe BenchmarkSuite do
 
       it 'does not pin other Ruby implementations' do
         assert_empty cpus_pinned_by_runner(ruby_description: 'truffleruby 24.0.0')
+      end
+
+      # Runs the benchmark with the runner reading fixed peaks from the process that spawn starts, and
+      # returns its data and stderr.
+      def run_with_peaks(spawn = ->(env, *command, **opts) { Process.spawn(env, *command, **opts) })
+        suite = BenchmarkSuite.new(categories: [], name_filters: ['pin_cpu'], out_path: @out_path, harness: 'default')
+        pinned_system = lambda do |_cpu, env, *command, **opts, &block|
+          pid = spawn.call(env, *command, **opts)
+          block.call(pid)
+          Process.wait(pid)
+          $?.success?
+        end
+        result = err = nil
+        Windows::Pinning.stub(:system, pinned_system) do
+          Windows::Memory.stub(:open, ->(_pid) { :process }) do
+            Windows::Memory.stub(:peaks, ->(process) { { 'maxrss' => 1024, 'peak_commit_charge' => 2048 } if process == :process }) do
+              suite.stub(:windows?, true) do
+                suite.stub(:linux?, false) do
+                  _, err = capture_io do
+                    result = suite.run_benchmark(suite.benchmarks.first, ruby: [RbConfig.ruby], ruby_description: 'ruby 3.2.0')
+                  end
+                end
+              end
+            end
+          end
+        end
+        [result[:data], err]
+      end
+
+      it 'records the peak memory that the runner reads from the benchmark process' do
+        data, = run_with_peaks
+        assert_equal 1024, data['maxrss']
+        assert_equal 2048, data['peak_commit_charge']
+      end
+
+      it 'writes the peak memory to RESULT_JSON_PATH' do
+        ENV['RESULT_JSON_PATH'] = File.join(@out_path, 'custom_result.json')
+        run_with_peaks
+        assert_equal 1024, JSON.parse(File.read(ENV['RESULT_JSON_PATH']))['maxrss']
+      end
+
+      it 'does not record the peak memory of a wrapper that runs the benchmark in another process' do
+        wrapper = ->(env, *command, **opts) { Process.spawn(env, RbConfig.ruby, '-e', 'exit system(*ARGV)', '--', *command, **opts) }
+        data, err = run_with_peaks(wrapper)
+        refute_includes data, 'maxrss'
+        refute_includes data, 'peak_commit_charge'
+        assert_match(/Not recording the peak memory/, err)
       end
     end
   end
