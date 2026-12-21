@@ -5,8 +5,8 @@ require 'json'
 require 'rbconfig'
 require 'shellwords'
 require_relative 'table_formatter'
-require_relative 'windows_pinning'
-require_relative 'windows_memory'
+require_relative 'windows/pinning'
+require_relative 'windows/memory'
 
 # Extracted helper methods from run_benchmarks.rb for testing
 module BenchmarkRunner
@@ -170,11 +170,11 @@ module BenchmarkRunner
       options = quiet ? { out: File::NULL, err: File::NULL } : {}
       result[:success] = if pin_cpu || windows_memory
         process = nil
-        success = WindowsPinning.system(pin_cpu, env, *command, **options) do |pid|
+        success = Windows::Pinning.system(pin_cpu, env, *command, **options) do |pid|
           result[:pid] = pid
-          process = WindowsMemory.open(pid) if windows_memory
+          process = Windows::Memory.open(pid) if windows_memory
         end
-        result[:memory] = WindowsMemory.peaks(process) if process
+        result[:memory] = Windows::Memory.peaks(process) if process
         success
       else
         system(env, *command, **options)

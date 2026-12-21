@@ -12,7 +12,7 @@ require_relative 'benchmark_runner'
 require_relative 'benchmark_discovery'
 require_relative 'ractor_breakdown'
 require_relative 'ractor_counts'
-require_relative 'windows_pinning'
+require_relative 'windows/pinning'
 
 # BenchmarkSuite runs a collection of benchmarks and collects their results
 class BenchmarkSuite

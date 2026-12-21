@@ -868,13 +868,13 @@ describe BenchmarkSuite do
         RUBY
       end
 
-      # Returns the CPUs WindowsPinning was asked to pin the benchmark to, without pinning anything.
+      # Returns the CPUs Windows::Pinning was asked to pin the benchmark to, without pinning anything.
       def cpus_pinned_by_runner(ruby_description: 'ruby 3.2.0', **options)
         suite = BenchmarkSuite.new(categories: [], name_filters: ['pin_cpu'], out_path: @out_path, harness: 'default', **options)
         cpus = []
         result = nil
         pinned_system = ->(cpu, env, *command, **opts) { cpus << cpu if cpu; Kernel.system(env, *command, **opts) }
-        WindowsPinning.stub(:system, pinned_system) do
+        Windows::Pinning.stub(:system, pinned_system) do
           suite.stub(:windows?, true) do
             suite.stub(:linux?, false) do
               capture_io do
@@ -910,9 +910,9 @@ describe BenchmarkSuite do
           $?.success?
         end
         result = err = nil
-        WindowsPinning.stub(:system, pinned_system) do
-          WindowsMemory.stub(:open, ->(_pid) { :process }) do
-            WindowsMemory.stub(:peaks, ->(process) { { 'maxrss' => 1024, 'peak_commit_charge' => 2048 } if process == :process }) do
+        Windows::Pinning.stub(:system, pinned_system) do
+          Windows::Memory.stub(:open, ->(_pid) { :process }) do
+            Windows::Memory.stub(:peaks, ->(process) { { 'maxrss' => 1024, 'peak_commit_charge' => 2048 } if process == :process }) do
               suite.stub(:windows?, true) do
                 suite.stub(:linux?, false) do
                   _, err = capture_io do
