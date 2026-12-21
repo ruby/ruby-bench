@@ -64,7 +64,7 @@ class BenchmarkSuite
     result = run_benchmark_process(entry.script_path, result_json_path, ruby, cmd_prefix, env, benchmark_harness, quiet: quiet, pin_cpu: pin_cpu)
 
     if result[:success]
-      { name: entry.name, data: process_benchmark_result(result_json_path, result[:command], delete_file: !caller_json_path), harness: benchmark_harness }
+      { name: entry.name, data: process_benchmark_result(result_json_path, result[:command], result, delete_file: !caller_json_path), harness: benchmark_harness }
     else
       FileUtils.rm_f(result_json_path) unless caller_json_path
       { name: entry.name, failure: result[:status].exitstatus, harness: benchmark_harness }
@@ -118,7 +118,7 @@ class BenchmarkSuite
         return { name: entry.name, failure: result[:status].exitstatus, harness: benchmark_harness }
       end
       command = "#{RactorCounts::ENV_VAR}=#{count} #{result[:command]}"
-      blobs_by_count[count] = process_benchmark_result(result_json_path, command)
+      blobs_by_count[count] = process_benchmark_result(result_json_path, command, result)
     end
 
     data = RactorBreakdown.merge(blobs_by_count)
@@ -152,9 +152,18 @@ class BenchmarkSuite
     end
   end
 
-  def process_benchmark_result(result_json_path, command, delete_file: true)
+  def process_benchmark_result(result_json_path, command, result, delete_file: true)
     JSON.parse(File.read(result_json_path)).tap do |json|
       json["command_line"] = command
+      if result[:memory] && result[:pid] != json["pid"]
+        # The runner reads the process it spawned, which is not the benchmark when a wrapper, such as a
+        # .cmd file, runs the benchmark in a process of its own.
+        warn "Not recording the peak memory of a process that did not run the benchmark"
+      elsif result[:memory]
+        json.merge!(result[:memory])
+        # A caller's file gets the peaks too, as it gets maxrss from the harness on Linux.
+        File.write(result_json_path, JSON.pretty_generate(json)) unless delete_file
+      end
       File.unlink(result_json_path) if delete_file
     end
   end
@@ -216,7 +225,7 @@ class BenchmarkSuite
     ].compact).map(&:to_s)
 
     # Do the benchmarking
-    result = BenchmarkRunner.check_call(cmd, env: env.merge("HARNESS" => benchmark_harness), raise_error: false, quiet: quiet, pin_cpu: pin_cpu)
+    result = BenchmarkRunner.check_call(cmd, env: env.merge("HARNESS" => benchmark_harness), raise_error: false, quiet: quiet, pin_cpu: pin_cpu, windows_memory: windows?)
     result[:command] = cmd.shelljoin
     result
   ensure

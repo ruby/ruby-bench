@@ -6,6 +6,7 @@ require 'rbconfig'
 require 'shellwords'
 require_relative 'table_formatter'
 require_relative 'windows_pinning'
+require_relative 'windows_memory'
 
 # Extracted helper methods from run_benchmarks.rb for testing
 module BenchmarkRunner
@@ -159,15 +160,22 @@ module BenchmarkRunner
     # Checked system - error or return info if the command fails.
     # An Array command with arguments runs without a shell, so Shellwords escapes never reach the program.
     # pin_cpu pins the command to a CPU on Windows, where there is no taskset to put in the command.
-    def check_call(command, env: {}, raise_error: true, quiet: ENV['BENCHMARK_QUIET'] == '1', pin_cpu: nil)
+    # windows_memory puts the peak memory of the command in result[:memory], and its PID in result[:pid], on Windows.
+    def check_call(command, env: {}, raise_error: true, quiet: ENV['BENCHMARK_QUIET'] == '1', pin_cpu: nil, windows_memory: false)
       command_str = command.is_a?(Array) ? command.shelljoin : command
       puts("+ #{command_str}") unless quiet
 
       result = {}
 
       options = quiet ? { out: File::NULL, err: File::NULL } : {}
-      result[:success] = if pin_cpu
-        WindowsPinning.system(pin_cpu, env, *command, **options)
+      result[:success] = if pin_cpu || windows_memory
+        process = nil
+        success = WindowsPinning.system(pin_cpu, env, *command, **options) do |pid|
+          result[:pid] = pid
+          process = WindowsMemory.open(pid) if windows_memory
+        end
+        result[:memory] = WindowsMemory.peaks(process) if process
+        success
       else
         system(env, *command, **options)
       end

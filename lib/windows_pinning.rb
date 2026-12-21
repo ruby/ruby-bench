@@ -15,20 +15,21 @@ module WindowsPinning
   NO_EXECUTION_SPEED_THROTTLING = [1, 1, 0].pack('L3').freeze
 
   class << self
-    # Like Kernel#system, but the command runs pinned to the given CPU. If pinning fails, the
-    # command runs unpinned with a warning.
+    # Like Kernel#system, but the command runs pinned to the given CPU unless it is nil. If pinning
+    # fails, the command runs unpinned with a warning. Yields the PID before waiting for it.
     def system(cpu, env, *command, **options)
       pid = spawn(cpu, env, *command, **options)
     rescue SystemCallError
       # Let Kernel#system fail the same way, so the result and $? match an unpinned run.
       Kernel.system(env, *command, **options)
     else
+      yield pid if block_given?
       Process.wait(pid)
       $?.success?
     end
 
     def spawn(cpu, env, *command, **options)
-      previous_mask = pin_self(cpu)
+      previous_mask = pin_self(cpu) if cpu
       begin
         pid = Process.spawn(env, *command, **options)
       ensure

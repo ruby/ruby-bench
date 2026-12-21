@@ -4,7 +4,7 @@ module RactorBreakdown
   KEY_SEP = "\x00"
   COUNT_KEYED_KEYS = %w[gc_by_ractors ractor_mem_medians ractor_mem_samples].freeze
   MEASUREMENT_KEYS = (%w[warmup bench warmup_by_ractors bench_by_ractors] + COUNT_KEYED_KEYS).freeze
-  PROCESS_KEYS = %w[rss maxrss yjit_stats zjit_stats zjit_stats_string command_line ractor_mem_base_rss].freeze
+  PROCESS_KEYS = %w[rss maxrss peak_commit_charge yjit_stats zjit_stats zjit_stats_string command_line ractor_mem_base_rss].freeze
 
   Result = Struct.new(:bench_data, :groups)
 

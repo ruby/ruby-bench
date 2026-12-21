@@ -51,6 +51,15 @@ describe WindowsPinning do
     end
   end
 
+  it 'runs the child unpinned without a CPU, and yields its PID' do
+    with_kernel32 do |calls|
+      yielded = nil
+      assert_equal true, WindowsPinning.system(nil, {}, RbConfig.ruby, '-e', 'exit 0') { |pid| yielded = pid }
+      assert_empty calls
+      assert_kind_of Integer, yielded
+    end
+  end
+
   it 'runs the child unpinned if the runner could not pin itself' do
     with_kernel32(pin: nil) do |calls|
       assert_equal true, WindowsPinning.system(0, {}, RbConfig.ruby, '-e', 'exit 0')
